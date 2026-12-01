@@ -488,6 +488,60 @@ body {
   background: var(--bg-completed);
 }
 
+.step-item.has-subitems {
+  border-left: 4px solid var(--accent-warn);
+}
+
+.badge-multi-target {
+  display: inline-block;
+  vertical-align: middle;
+  margin-left: 6px;
+  padding: 1px 8px;
+  border-radius: 99px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  text-transform: uppercase;
+  color: var(--warn-box-text);
+  background: var(--warn-box-bg);
+  border: 1px solid rgba(245, 158, 66, 0.5);
+}
+
+.step-subitems {
+  list-style: none;
+  margin: 7px 0 4px 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.step-subitems li {
+  position: relative;
+  padding: 5px 10px 5px 22px;
+  border-radius: 7px;
+  background: var(--bg-input);
+  border: 1px solid var(--border-subtle);
+  font-size: 0.9rem;
+  font-weight: 600;
+  color: var(--text-action);
+  line-height: 1.35;
+}
+
+.step-subitems li::before {
+  content: '▸';
+  position: absolute;
+  left: 8px;
+  top: 5px;
+  color: var(--accent-warn);
+  font-weight: 700;
+}
+
+.step-item.completed .step-subitems li {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
 .step-checkbox {
   width: 22px;
   height: 22px;

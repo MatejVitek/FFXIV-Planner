@@ -552,7 +552,8 @@ function renderCurrentPlan() {
   const filteredSteps = steps.filter((s) => {
     if (hideCompleted && s.completed) return false;
     if (!stepQuery) return true;
-    const hay = norm(`${s.zone} ${s.coords} ${s.npc} ${s.action} ${s.notes || ''} ${s.aetheryte || ''} ${s.phase || ''}`);
+    const subText = Array.isArray(s.subItems) ? s.subItems.join(' ') : '';
+    const hay = norm(`${s.zone} ${s.coords} ${s.npc} ${s.action} ${subText} ${s.notes || ''} ${s.aetheryte || ''} ${s.phase || ''}`);
     return hay.includes(stepQuery);
   });
 
@@ -588,18 +589,25 @@ function renderCurrentPlan() {
       stepsContainer.appendChild(phaseBar);
     }
 
+    const subItems = Array.isArray(step.subItems) ? step.subItems.filter(Boolean) : [];
+    const hasMulti = subItems.length > 1;
     const div = document.createElement('div');
-    div.className = `step-item ${step.completed ? 'completed' : ''}`;
+    div.className = `step-item ${step.completed ? 'completed' : ''} ${hasMulti ? 'has-subitems' : ''}`;
     const coordsText = step.coords ? `(${escapeHtml(step.coords)})` : '';
     const npcText = step.npc ? ` - <span class="step-npc">${escapeHtml(step.npc)}</span>` : '';
+    const actionText = step.action ? ` - <span class="step-action">${escapeHtml(step.action)}</span>` : '';
+    const subItemsHtml = subItems.length > 0
+      ? `<ul class="step-subitems">${subItems.map((it) => `<li>${escapeHtml(it)}</li>`).join('')}</ul>`
+      : '';
     div.innerHTML = `
       <input type="checkbox" class="step-checkbox" ${step.completed ? 'checked' : ''} />
       <div class="step-body">
         <div class="step-route-line">
           <span class="step-zone">[${escapeHtml(step.zone || 'General')}]</span>
-          <span class="step-coords">${coordsText}</span>${npcText}
-          - <span class="step-action">${escapeHtml(step.action || '')}</span>
+          <span class="step-coords">${coordsText}</span>${npcText}${actionText}
+          ${hasMulti ? `<span class="badge-multi-target">${subItems.length} targets</span>` : ''}
         </div>
+        ${subItemsHtml}
         <div class="step-meta">
           ${step.aetheryte ? `<span class="badge-aetheryte">✦ ${escapeHtml(step.aetheryte)}</span>` : ''}
           ${step.autoCompletedByInventory ? `<span class="badge-auto">✓ Owned in Inventory</span>` : ''}
