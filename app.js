@@ -13,6 +13,36 @@ let currentPlan = null;
 let pushTimeout = null;
 let pendingDeletePlanId = null;
 
+function getSubItemText(item) {
+  return typeof item === 'string' ? item : String(item?.text ?? '');
+}
+
+function ensureSubItemsState(step) {
+  const subs = Array.isArray(step.subItems) ? step.subItems : [];
+  if (subs.length === 0) return [];
+  if (!Array.isArray(step.subItemsCompleted) || step.subItemsCompleted.length !== subs.length) {
+    step.subItemsCompleted = subs.map((it, idx) => {
+      if (typeof it === 'object' && it !== null && typeof it.completed === 'boolean') {
+        return it.completed;
+      }
+      if (Array.isArray(step.subItemsCompleted) && typeof step.subItemsCompleted[idx] === 'boolean') {
+        return step.subItemsCompleted[idx];
+      }
+      return Boolean(step.completed);
+    });
+  }
+  return step.subItemsCompleted;
+}
+
+function setAllSubItemsCompleted(step, state) {
+  const subs = Array.isArray(step.subItems) ? step.subItems : [];
+  if (subs.length === 0) return;
+  step.subItemsCompleted = subs.map(() => Boolean(state));
+  for (const it of subs) {
+    if (typeof it === 'object' && it !== null) it.completed = Boolean(state);
+  }
+}
+
 function norm(s) {
   return String(s || '').trim().toLowerCase();
 }
@@ -130,9 +160,11 @@ function recalculatePlanClient(plan) {
         if (linked.remaining === 0 && linked.needed > 0) {
           step.autoCompletedByInventory = true;
           step.completed = true;
+          setAllSubItemsCompleted(step, true);
         } else if (step.autoCompletedByInventory && linked.remaining > 0) {
           step.autoCompletedByInventory = false;
           step.completed = false;
+          setAllSubItemsCompleted(step, false);
         }
       }
     }
@@ -552,7 +584,7 @@ function renderCurrentPlan() {
   const filteredSteps = steps.filter((s) => {
     if (hideCompleted && s.completed) return false;
     if (!stepQuery) return true;
-    const subText = Array.isArray(s.subItems) ? s.subItems.join(' ') : '';
+    const subText = Array.isArray(s.subItems) ? s.subItems.map(getSubItemText).join(' ') : '';
     const hay = norm(`${s.zone} ${s.coords} ${s.npc} ${s.action} ${subText} ${s.notes || ''} ${s.aetheryte || ''} ${s.phase || ''}`);
     return hay.includes(stepQuery);
   });
@@ -582,6 +614,7 @@ function renderCurrentPlan() {
           const targetState = !allPhaseDone;
           for (const st of pStat.steps) {
             st.completed = targetState;
+            setAllSubItemsCompleted(st, targetState);
             if (!targetState) st.autoCompletedByInventory = false;
           }
         });
@@ -590,14 +623,24 @@ function renderCurrentPlan() {
     }
 
     const subItems = Array.isArray(step.subItems) ? step.subItems.filter(Boolean) : [];
+    const subStates = subItems.length > 0 ? ensureSubItemsState(step) : [];
+    const doneSubCount = subStates.filter(Boolean).length;
     const hasMulti = subItems.length > 1;
+    const isPartial = subItems.length > 0 && doneSubCount > 0 && doneSubCount < subItems.length;
     const div = document.createElement('div');
     div.className = `step-item ${step.completed ? 'completed' : ''} ${hasMulti ? 'has-subitems' : ''}`;
     const coordsText = step.coords ? `(${escapeHtml(step.coords)})` : '';
     const npcText = step.npc ? ` - <span class="step-npc">${escapeHtml(step.npc)}</span>` : '';
     const actionText = step.action ? ` - <span class="step-action">${escapeHtml(step.action)}</span>` : '';
+    const badgeText =
+      doneSubCount > 0 ? `${doneSubCount}/${subItems.length} done` : `${subItems.length} targets`;
     const subItemsHtml = subItems.length > 0
-      ? `<ul class="step-subitems">${subItems.map((it) => `<li>${escapeHtml(it)}</li>`).join('')}</ul>`
+      ? `<ul class="step-subitems">${subItems
+          .map((it, idx) => {
+            const subDone = Boolean(subStates[idx]);
+            return `<li class="${subDone ? 'subitem-completed' : ''}" data-sub-idx="${idx}"><input type="checkbox" class="subitem-checkbox" ${subDone ? 'checked' : ''} /><span class="subitem-text">${escapeHtml(getSubItemText(it))}</span></li>`;
+          })
+          .join('')}</ul>`
       : '';
     div.innerHTML = `
       <input type="checkbox" class="step-checkbox" ${step.completed ? 'checked' : ''} />
@@ -605,7 +648,7 @@ function renderCurrentPlan() {
         <div class="step-route-line">
           <span class="step-zone">[${escapeHtml(step.zone || 'General')}]</span>
           <span class="step-coords">${coordsText}</span>${npcText}${actionText}
-          ${hasMulti ? `<span class="badge-multi-target">${subItems.length} targets</span>` : ''}
+          ${hasMulti ? `<span class="badge-multi-target">${badgeText}</span>` : ''}
         </div>
         ${subItemsHtml}
         <div class="step-meta">
@@ -616,12 +659,44 @@ function renderCurrentPlan() {
       </div>
     `;
     const checkbox = div.querySelector('.step-checkbox');
+    checkbox.indeterminate = isPartial;
     checkbox.addEventListener('change', (e) => {
       mutateCurrentPlanWithCompletionCheck(() => {
         step.completed = e.target.checked;
+        setAllSubItemsCompleted(step, e.target.checked);
         step.autoCompletedByInventory = false;
       });
     });
+
+    if (subItems.length > 0) {
+      div.querySelectorAll('.step-subitems li').forEach((li) => {
+        const idx = Number(li.dataset.subIdx);
+        const subChk = li.querySelector('.subitem-checkbox');
+        const toggleSub = (newState) => {
+          mutateCurrentPlanWithCompletionCheck(() => {
+            const states = ensureSubItemsState(step);
+            states[idx] = Boolean(newState);
+            if (typeof step.subItems[idx] === 'object' && step.subItems[idx] !== null) {
+              step.subItems[idx].completed = Boolean(newState);
+            }
+            const allDone = states.every(Boolean);
+            step.completed = allDone;
+            if (!allDone) step.autoCompletedByInventory = false;
+          });
+        };
+        subChk.addEventListener('click', (e) => {
+          e.stopPropagation();
+        });
+        subChk.addEventListener('change', (e) => {
+          toggleSub(e.target.checked);
+        });
+        li.addEventListener('click', (e) => {
+          if (e.target === subChk) return;
+          toggleSub(!subChk.checked);
+        });
+      });
+    }
+
     stepsContainer.appendChild(div);
   }
 }
@@ -739,6 +814,7 @@ async function init() {
       for (const pr of plan.prerequisites || []) pr.completed = targetState;
       for (const st of plan.steps || []) {
         st.completed = targetState;
+        setAllSubItemsCompleted(st, targetState);
         if (!targetState) st.autoCompletedByInventory = false;
       }
     });

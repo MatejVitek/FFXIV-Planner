@@ -517,8 +517,10 @@ body {
 }
 
 .step-subitems li {
-  position: relative;
-  padding: 5px 10px 5px 22px;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 6px 10px;
   border-radius: 7px;
   background: var(--bg-input);
   border: 1px solid var(--border-subtle);
@@ -526,18 +528,40 @@ body {
   font-weight: 600;
   color: var(--text-action);
   line-height: 1.35;
+  cursor: pointer;
+  transition: opacity 0.15s ease, border-color 0.15s ease, background 0.15s ease;
 }
 
-.step-subitems li::before {
-  content: '▸';
-  position: absolute;
-  left: 8px;
-  top: 5px;
-  color: var(--accent-warn);
-  font-weight: 700;
+.step-subitems li:hover {
+  border-color: var(--accent-gold);
 }
 
-.step-item.completed .step-subitems li {
+.step-subitems li.subitem-completed {
+  opacity: 0.58;
+  background: var(--bg-completed);
+}
+
+.step-subitems li.subitem-completed .subitem-text {
+  text-decoration: line-through;
+  color: var(--text-muted);
+}
+
+.subitem-checkbox {
+  width: 18px;
+  height: 18px;
+  margin: 2px 0 0 0;
+  accent-color: var(--accent-green);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.subitem-text {
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.step-item.completed .step-subitems li .subitem-text {
   text-decoration: line-through;
   color: var(--text-muted);
 }
