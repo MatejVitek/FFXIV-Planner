@@ -1,4 +1,4 @@
-const CACHE_NAME = 'checklist-viewer-v7';
+const CACHE_NAME = 'checklist-viewer-v8';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './manifest.json'];
 
 self.addEventListener('install', (event) => {

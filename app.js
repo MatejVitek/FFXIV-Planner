@@ -17,30 +17,149 @@ function getSubItemText(item) {
   return typeof item === 'string' ? item : String(item?.text ?? '');
 }
 
-function ensureSubItemsState(step) {
-  const subs = Array.isArray(step.subItems) ? step.subItems : [];
-  if (subs.length === 0) return [];
-  if (!Array.isArray(step.subItemsCompleted) || step.subItemsCompleted.length !== subs.length) {
-    step.subItemsCompleted = subs.map((it, idx) => {
-      if (typeof it === 'object' && it !== null && typeof it.completed === 'boolean') {
-        return it.completed;
-      }
-      if (Array.isArray(step.subItemsCompleted) && typeof step.subItemsCompleted[idx] === 'boolean') {
-        return step.subItemsCompleted[idx];
-      }
-      return Boolean(step.completed);
-    });
+function getSubItemChildren(item) {
+  if (typeof item === 'object' && item !== null && Array.isArray(item.subItems) && item.subItems.length > 0) {
+    return item.subItems;
   }
-  return step.subItemsCompleted;
+  return null;
 }
 
-function setAllSubItemsCompleted(step, state) {
+function collectSubItemsText(items) {
+  if (!Array.isArray(items)) return '';
+  return items
+    .map((it) => {
+      const children = getSubItemChildren(it);
+      return children ? `${getSubItemText(it)} ${collectSubItemsText(children)}` : getSubItemText(it);
+    })
+    .join(' ');
+}
+
+function isSubItemDone(parent, idx) {
+  const item = parent.subItems[idx];
+  const children = getSubItemChildren(item);
+  if (children) {
+    return children.every((_, cIdx) => isSubItemDone(item, cIdx));
+  }
+  if (typeof item === 'object' && item !== null && typeof item.completed === 'boolean') {
+    return item.completed;
+  }
+  if (Array.isArray(parent.subItemsCompleted) && typeof parent.subItemsCompleted[idx] === 'boolean') {
+    return parent.subItemsCompleted[idx];
+  }
+  return Boolean(parent.completed);
+}
+
+function ensureSubItemsState(parent) {
+  const subs = Array.isArray(parent.subItems) ? parent.subItems : [];
+  if (subs.length === 0) return [];
+  const hasObjects = subs.some((it) => typeof it === 'object' && it !== null);
+  const states = subs.map((it, idx) => {
+    const children = getSubItemChildren(it);
+    if (children) {
+      const childStates = ensureSubItemsState(it);
+      const allChildrenDone = childStates.every(Boolean);
+      it.completed = allChildrenDone;
+      return allChildrenDone;
+    }
+    if (typeof it === 'object' && it !== null) {
+      if (typeof it.completed !== 'boolean') {
+        it.completed =
+          Array.isArray(parent.subItemsCompleted) && typeof parent.subItemsCompleted[idx] === 'boolean'
+            ? parent.subItemsCompleted[idx]
+            : Boolean(parent.completed);
+      }
+      return it.completed;
+    }
+    if (Array.isArray(parent.subItemsCompleted) && typeof parent.subItemsCompleted[idx] === 'boolean') {
+      return parent.subItemsCompleted[idx];
+    }
+    return Boolean(parent.completed);
+  });
+  if (!hasObjects || Array.isArray(parent.subItemsCompleted)) {
+    parent.subItemsCompleted = states;
+  }
+  return states;
+}
+
+function countLeafProgress(parent) {
+  const subs = Array.isArray(parent.subItems) ? parent.subItems : [];
+  let done = 0;
+  let total = 0;
+  for (let i = 0; i < subs.length; i++) {
+    const children = getSubItemChildren(subs[i]);
+    if (children) {
+      const subProg = countLeafProgress(subs[i]);
+      done += subProg.done;
+      total += subProg.total;
+    } else {
+      total += 1;
+      if (isSubItemDone(parent, i)) done += 1;
+    }
+  }
+  return { done, total };
+}
+
+function setAllSubItemsCompleted(parent, state) {
+  const val = Boolean(state);
+  const subs = Array.isArray(parent.subItems) ? parent.subItems : [];
+  if (subs.length === 0) return;
+  const hasObjects = subs.some((it) => typeof it === 'object' && it !== null);
+  for (const it of subs) {
+    if (typeof it === 'object' && it !== null) {
+      it.completed = val;
+      if (getSubItemChildren(it)) {
+        setAllSubItemsCompleted(it, val);
+      }
+    }
+  }
+  if (!hasObjects || Array.isArray(parent.subItemsCompleted)) {
+    parent.subItemsCompleted = subs.map(() => val);
+  }
+}
+
+function setSubItemState(parent, idx, state) {
+  const val = Boolean(state);
+  const item = parent.subItems[idx];
+  if (typeof item === 'object' && item !== null) {
+    item.completed = val;
+    if (getSubItemChildren(item)) {
+      setAllSubItemsCompleted(item, val);
+    }
+  }
+  if (Array.isArray(parent.subItemsCompleted) || typeof item === 'string') {
+    const states = ensureSubItemsState(parent);
+    states[idx] = val;
+    parent.subItemsCompleted = states;
+  }
+}
+
+function recomputeParentCompletion(step) {
   const subs = Array.isArray(step.subItems) ? step.subItems : [];
   if (subs.length === 0) return;
-  step.subItemsCompleted = subs.map(() => Boolean(state));
-  for (const it of subs) {
-    if (typeof it === 'object' && it !== null) it.completed = Boolean(state);
+  const topStates = subs.map((it, idx) => {
+    const children = getSubItemChildren(it);
+    if (children) {
+      const allChildrenDone = children.every((_, cIdx) => isSubItemDone(it, cIdx));
+      it.completed = allChildrenDone;
+      return allChildrenDone;
+    }
+    return isSubItemDone(step, idx);
+  });
+  if (Array.isArray(step.subItemsCompleted)) {
+    step.subItemsCompleted = topStates;
   }
+  const allDone = topStates.every(Boolean);
+  step.completed = allDone;
+  if (!allDone) step.autoCompletedByInventory = false;
+}
+
+function formatSubItemHtml(rawText) {
+  return escapeHtml(rawText)
+    .replace(/\[FATE\]/g, '<span class="sub-tag sub-tag-fate">FATE</span>')
+    .replace(/\[Leve\]/g, '<span class="sub-tag sub-tag-leve">Leve</span>')
+    .replace(/\[Mobs? ×(\d+)\]/g, '<span class="sub-tag sub-tag-mob">Mob ×$1</span>')
+    .replace(/\[Turn-in\]/g, '<span class="sub-tag sub-tag-turnin">Turn-in</span>')
+    .replace(/\[(Ponze|Mother|Labor|Malice)([^\]]*)\]/g, '<span class="sub-tag sub-tag-zodiac">$1$2</span>');
 }
 
 function norm(s) {
@@ -584,7 +703,7 @@ function renderCurrentPlan() {
   const filteredSteps = steps.filter((s) => {
     if (hideCompleted && s.completed) return false;
     if (!stepQuery) return true;
-    const subText = Array.isArray(s.subItems) ? s.subItems.map(getSubItemText).join(' ') : '';
+    const subText = collectSubItemsText(s.subItems);
     const hay = norm(`${s.zone} ${s.coords} ${s.npc} ${s.action} ${subText} ${s.notes || ''} ${s.aetheryte || ''} ${s.phase || ''}`);
     return hay.includes(stepQuery);
   });
@@ -623,25 +742,17 @@ function renderCurrentPlan() {
     }
 
     const subItems = Array.isArray(step.subItems) ? step.subItems.filter(Boolean) : [];
-    const subStates = subItems.length > 0 ? ensureSubItemsState(step) : [];
-    const doneSubCount = subStates.filter(Boolean).length;
-    const hasMulti = subItems.length > 1;
-    const isPartial = subItems.length > 0 && doneSubCount > 0 && doneSubCount < subItems.length;
+    if (subItems.length > 0) ensureSubItemsState(step);
+    const leafProg = subItems.length > 0 ? countLeafProgress(step) : { done: 0, total: 0 };
+    const hasMulti = leafProg.total > 1;
+    const isPartial = leafProg.total > 0 && leafProg.done > 0 && leafProg.done < leafProg.total;
     const div = document.createElement('div');
     div.className = `step-item ${step.completed ? 'completed' : ''} ${hasMulti ? 'has-subitems' : ''}`;
     const coordsText = step.coords ? `(${escapeHtml(step.coords)})` : '';
     const npcText = step.npc ? ` - <span class="step-npc">${escapeHtml(step.npc)}</span>` : '';
     const actionText = step.action ? ` - <span class="step-action">${escapeHtml(step.action)}</span>` : '';
     const badgeText =
-      doneSubCount > 0 ? `${doneSubCount}/${subItems.length} done` : `${subItems.length} targets`;
-    const subItemsHtml = subItems.length > 0
-      ? `<ul class="step-subitems">${subItems
-          .map((it, idx) => {
-            const subDone = Boolean(subStates[idx]);
-            return `<li class="${subDone ? 'subitem-completed' : ''}" data-sub-idx="${idx}"><input type="checkbox" class="subitem-checkbox" ${subDone ? 'checked' : ''} /><span class="subitem-text">${escapeHtml(getSubItemText(it))}</span></li>`;
-          })
-          .join('')}</ul>`
-      : '';
+      leafProg.done > 0 ? `${leafProg.done}/${leafProg.total} done` : `${leafProg.total} targets`;
     div.innerHTML = `
       <input type="checkbox" class="step-checkbox" ${step.completed ? 'checked' : ''} />
       <div class="step-body">
@@ -650,7 +761,7 @@ function renderCurrentPlan() {
           <span class="step-coords">${coordsText}</span>${npcText}${actionText}
           ${hasMulti ? `<span class="badge-multi-target">${badgeText}</span>` : ''}
         </div>
-        ${subItemsHtml}
+        <div class="step-subitems-slot"></div>
         <div class="step-meta">
           ${step.aetheryte ? `<span class="badge-aetheryte">✦ ${escapeHtml(step.aetheryte)}</span>` : ''}
           ${step.autoCompletedByInventory ? `<span class="badge-auto">✓ Owned in Inventory</span>` : ''}
@@ -668,33 +779,100 @@ function renderCurrentPlan() {
       });
     });
 
+    const slot = div.querySelector('.step-subitems-slot');
     if (subItems.length > 0) {
-      div.querySelectorAll('.step-subitems li').forEach((li) => {
-        const idx = Number(li.dataset.subIdx);
-        const subChk = li.querySelector('.subitem-checkbox');
-        const toggleSub = (newState) => {
-          mutateCurrentPlanWithCompletionCheck(() => {
-            const states = ensureSubItemsState(step);
-            states[idx] = Boolean(newState);
-            if (typeof step.subItems[idx] === 'object' && step.subItems[idx] !== null) {
-              step.subItems[idx].completed = Boolean(newState);
-            }
-            const allDone = states.every(Boolean);
-            step.completed = allDone;
-            if (!allDone) step.autoCompletedByInventory = false;
+      const ul = document.createElement('ul');
+      ul.className = 'step-subitems';
+
+      subItems.forEach((it, idx) => {
+        const children = getSubItemChildren(it);
+        if (children) {
+          const grpProg = countLeafProgress(it);
+          const grpDone = grpProg.done === grpProg.total && grpProg.total > 0;
+          const grpPartial = grpProg.done > 0 && grpProg.done < grpProg.total;
+
+          const groupLi = document.createElement('li');
+          groupLi.className = `subitem-group ${grpDone ? 'subitem-completed' : ''}`;
+
+          const header = document.createElement('div');
+          header.className = 'subitem-group-header';
+          header.innerHTML = `
+            <input type="checkbox" class="subitem-checkbox" ${grpDone ? 'checked' : ''} />
+            <span class="subitem-group-title">${formatSubItemHtml(getSubItemText(it))}</span>
+            <span class="subitem-group-count">${grpProg.done}/${grpProg.total}</span>
+          `;
+          const grpChk = header.querySelector('.subitem-checkbox');
+          grpChk.indeterminate = grpPartial;
+
+          const toggleGroup = (newState) => {
+            mutateCurrentPlanWithCompletionCheck(() => {
+              setSubItemState(step, idx, newState);
+              recomputeParentCompletion(step);
+            });
+          };
+          grpChk.addEventListener('click', (e) => e.stopPropagation());
+          grpChk.addEventListener('change', (e) => toggleGroup(e.target.checked));
+          header.addEventListener('click', (e) => {
+            if (e.target === grpChk) return;
+            toggleGroup(!grpDone);
           });
-        };
-        subChk.addEventListener('click', (e) => {
-          e.stopPropagation();
-        });
-        subChk.addEventListener('change', (e) => {
-          toggleSub(e.target.checked);
-        });
-        li.addEventListener('click', (e) => {
-          if (e.target === subChk) return;
-          toggleSub(!subChk.checked);
-        });
+          groupLi.appendChild(header);
+
+          const nestedUl = document.createElement('ul');
+          nestedUl.className = 'step-subitems-nested';
+          children.forEach((child, cIdx) => {
+            const childDone = isSubItemDone(it, cIdx);
+            const childLi = document.createElement('li');
+            childLi.className = `subitem-leaf ${childDone ? 'subitem-completed' : ''}`;
+            childLi.innerHTML = `
+              <input type="checkbox" class="subitem-leaf-checkbox" ${childDone ? 'checked' : ''} />
+              <span class="subitem-text">${formatSubItemHtml(getSubItemText(child))}</span>
+            `;
+            const childChk = childLi.querySelector('.subitem-leaf-checkbox');
+            const toggleChild = (newState) => {
+              mutateCurrentPlanWithCompletionCheck(() => {
+                setSubItemState(it, cIdx, newState);
+                recomputeParentCompletion(step);
+              });
+            };
+            childChk.addEventListener('click', (e) => e.stopPropagation());
+            childChk.addEventListener('change', (e) => toggleChild(e.target.checked));
+            childLi.addEventListener('click', (e) => {
+              if (e.target === childChk) return;
+              toggleChild(!childDone);
+            });
+            nestedUl.appendChild(childLi);
+          });
+          groupLi.appendChild(nestedUl);
+          ul.appendChild(groupLi);
+        } else {
+          const subDone = isSubItemDone(step, idx);
+          const li = document.createElement('li');
+          li.className = `subitem-row ${subDone ? 'subitem-completed' : ''}`;
+          li.innerHTML = `
+            <input type="checkbox" class="subitem-checkbox" ${subDone ? 'checked' : ''} />
+            <span class="subitem-text">${formatSubItemHtml(getSubItemText(it))}</span>
+          `;
+          const subChk = li.querySelector('.subitem-checkbox');
+          const toggleSub = (newState) => {
+            mutateCurrentPlanWithCompletionCheck(() => {
+              setSubItemState(step, idx, newState);
+              recomputeParentCompletion(step);
+            });
+          };
+          subChk.addEventListener('click', (e) => e.stopPropagation());
+          subChk.addEventListener('change', (e) => toggleSub(e.target.checked));
+          li.addEventListener('click', (e) => {
+            if (e.target === subChk) return;
+            toggleSub(!subDone);
+          });
+          ul.appendChild(li);
+        }
       });
+
+      slot.appendChild(ul);
+    } else {
+      slot.remove();
     }
 
     stepsContainer.appendChild(div);
