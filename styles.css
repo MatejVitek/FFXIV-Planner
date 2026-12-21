@@ -465,9 +465,33 @@ body {
   border-bottom: none;
 }
 
-.checklist li.completed span {
+.checklist li.completed > span,
+.checklist li.completed > .prereq-group-header .prereq-group-title {
   text-decoration: line-through;
   color: var(--text-muted);
+}
+
+.checklist li.prereq-has-subitems {
+  display: block;
+  cursor: default;
+  padding: 10px 6px;
+}
+
+.prereq-group-header {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.prereq-group-title {
+  flex: 1;
+  min-width: 0;
+}
+
+.prereq-subitems {
+  margin: 8px 0 2px 32px;
 }
 
 /* Route Steps */

@@ -12,6 +12,7 @@ let bundleData = { index: { latestPlanId: null, plans: [] }, plans: {} };
 let currentPlan = null;
 let pushTimeout = null;
 let pendingDeletePlanId = null;
+let pendingResetPlanId = null;
 
 function getSubItemText(item) {
   return typeof item === 'string' ? item : String(item?.text ?? '');
@@ -159,7 +160,7 @@ function formatSubItemHtml(rawText) {
     .replace(/\[Leve\]/g, '<span class="sub-tag sub-tag-leve">Leve</span>')
     .replace(/\[Mobs? ×(\d+)\]/g, '<span class="sub-tag sub-tag-mob">Mob ×$1</span>')
     .replace(/\[Turn-in\]/g, '<span class="sub-tag sub-tag-turnin">Turn-in</span>')
-    .replace(/\[(Ponze|Mother|Labor|Malice)([^\]]*)\]/g, '<span class="sub-tag sub-tag-zodiac">$1$2</span>');
+    .replace(/\[(Ponze|Mother|Labor|Malice|Stage\s*\d+)([^\]]*)\]/g, '<span class="sub-tag sub-tag-zodiac">$1$2</span>');
 }
 
 function norm(s) {
@@ -315,6 +316,31 @@ function archivePlanById(planId, archiveState) {
   plan.archived = Boolean(archiveState);
   plan.updatedAt = new Date().toISOString();
   rebuildBundleIndexClient();
+  schedulePushToGist();
+
+  if (currentPlan && currentPlan.id === planId) {
+    renderCurrentPlan();
+  }
+  renderDrawerPlanList();
+}
+
+function resetPlanById(planId) {
+  const plan = bundleData.plans?.[planId];
+  if (!plan) return;
+  plan.archived = false;
+  for (const pr of plan.prerequisites || []) {
+    pr.completed = false;
+    setAllSubItemsCompleted(pr, false);
+  }
+  for (const st of plan.steps || []) {
+    st.completed = false;
+    st.autoCompletedByInventory = false;
+    setAllSubItemsCompleted(st, false);
+  }
+  for (const item of plan.items || []) {
+    item.owned = 0;
+  }
+  recalculatePlanClient(plan);
   schedulePushToGist();
 
   if (currentPlan && currentPlan.id === planId) {
@@ -666,19 +692,85 @@ function renderCurrentPlan() {
 
     prereqList.innerHTML = '';
     for (const pr of prereqs) {
-      const li = document.createElement('li');
-      li.className = pr.completed ? 'completed' : '';
-      li.innerHTML = `
-        <input type="checkbox" class="step-checkbox" ${pr.completed ? 'checked' : ''} />
-        <span>${escapeHtml(pr.text)}</span>
-      `;
-      li.addEventListener('click', () => {
-        pr.completed = !pr.completed;
-        recalculatePlanClient(currentPlan);
-        renderCurrentPlan();
-        schedulePushToGist();
-      });
-      prereqList.appendChild(li);
+      const prSubs = Array.isArray(pr.subItems) ? pr.subItems.filter(Boolean) : [];
+      if (prSubs.length > 0) {
+        ensureSubItemsState(pr);
+        const prog = countLeafProgress(pr);
+        const allSubDone = prog.done === prog.total && prog.total > 0;
+        const isPartial = prog.done > 0 && prog.done < prog.total;
+        pr.completed = allSubDone;
+
+        const li = document.createElement('li');
+        li.className = `prereq-has-subitems ${pr.completed ? 'completed' : ''}`;
+
+        const header = document.createElement('div');
+        header.className = 'prereq-group-header';
+        header.innerHTML = `
+          <input type="checkbox" class="step-checkbox" ${pr.completed ? 'checked' : ''} />
+          <span class="prereq-group-title">${escapeHtml(pr.text)}</span>
+          <span class="badge-multi-target">${prog.done > 0 ? `${prog.done}/${prog.total} done` : `${prog.total} items`}</span>
+        `;
+        const prChk = header.querySelector('.step-checkbox');
+        prChk.indeterminate = isPartial;
+        const togglePrGroup = (newState) => {
+          pr.completed = Boolean(newState);
+          setAllSubItemsCompleted(pr, Boolean(newState));
+          recalculatePlanClient(currentPlan);
+          renderCurrentPlan();
+          schedulePushToGist();
+        };
+        prChk.addEventListener('click', (e) => e.stopPropagation());
+        prChk.addEventListener('change', (e) => togglePrGroup(e.target.checked));
+        header.addEventListener('click', (e) => {
+          if (e.target === prChk) return;
+          togglePrGroup(!pr.completed);
+        });
+        li.appendChild(header);
+
+        const subUl = document.createElement('ul');
+        subUl.className = 'step-subitems prereq-subitems';
+        prSubs.forEach((subIt, idx) => {
+          const subDone = isSubItemDone(pr, idx);
+          const subLi = document.createElement('li');
+          subLi.className = `subitem-row ${subDone ? 'subitem-completed' : ''}`;
+          subLi.innerHTML = `
+            <input type="checkbox" class="subitem-checkbox" ${subDone ? 'checked' : ''} />
+            <span class="subitem-text">${formatSubItemHtml(getSubItemText(subIt))}</span>
+          `;
+          const subChk = subLi.querySelector('.subitem-checkbox');
+          const toggleSub = (newState) => {
+            setSubItemState(pr, idx, newState);
+            const updatedProg = countLeafProgress(pr);
+            pr.completed = updatedProg.done === updatedProg.total && updatedProg.total > 0;
+            recalculatePlanClient(currentPlan);
+            renderCurrentPlan();
+            schedulePushToGist();
+          };
+          subChk.addEventListener('click', (e) => e.stopPropagation());
+          subChk.addEventListener('change', (e) => toggleSub(e.target.checked));
+          subLi.addEventListener('click', (e) => {
+            if (e.target === subChk) return;
+            toggleSub(!subDone);
+          });
+          subUl.appendChild(subLi);
+        });
+        li.appendChild(subUl);
+        prereqList.appendChild(li);
+      } else {
+        const li = document.createElement('li');
+        li.className = pr.completed ? 'completed' : '';
+        li.innerHTML = `
+          <input type="checkbox" class="step-checkbox" ${pr.completed ? 'checked' : ''} />
+          <span>${escapeHtml(pr.text)}</span>
+        `;
+        li.addEventListener('click', () => {
+          pr.completed = !pr.completed;
+          recalculatePlanClient(currentPlan);
+          renderCurrentPlan();
+          schedulePushToGist();
+        });
+        prereqList.appendChild(li);
+      }
     }
   }
 
@@ -890,6 +982,20 @@ function hideCompletionModal() {
   document.getElementById('completion-modal').classList.add('hidden');
 }
 
+function promptResetPlan(planId, planTitle, isArchived) {
+  pendingResetPlanId = planId;
+  const archiveNote = isArchived ? ' This will also move the list back to Active.' : '';
+  document.getElementById('reset-modal-desc').textContent =
+    `Reset all prerequisites, steps, subtasks, and owned item counts in "${planTitle || planId}"?${archiveNote}`;
+  document.getElementById('btn-confirm-reset').textContent = isArchived ? 'Reset & Move to Active' : 'Reset List';
+  document.getElementById('reset-modal').classList.remove('hidden');
+}
+
+function hideResetModal() {
+  pendingResetPlanId = null;
+  document.getElementById('reset-modal').classList.add('hidden');
+}
+
 function promptDeletePlan(planId, planTitle) {
   pendingDeletePlanId = planId;
   document.getElementById('delete-modal-desc').textContent =
@@ -989,13 +1095,32 @@ async function init() {
     if (!currentPlan) return;
     const targetState = !isPlanFullyCompleted(currentPlan);
     mutateCurrentPlanWithCompletionCheck((plan) => {
-      for (const pr of plan.prerequisites || []) pr.completed = targetState;
+      for (const pr of plan.prerequisites || []) {
+        pr.completed = targetState;
+        setAllSubItemsCompleted(pr, targetState);
+      }
       for (const st of plan.steps || []) {
         st.completed = targetState;
         setAllSubItemsCompleted(st, targetState);
         if (!targetState) st.autoCompletedByInventory = false;
       }
     });
+  });
+
+  document.getElementById('btn-reset-plan').addEventListener('click', () => {
+    if (!currentPlan) return;
+    promptResetPlan(currentPlan.id, currentPlan.title, Boolean(currentPlan.archived));
+  });
+
+  document.getElementById('btn-close-reset').addEventListener('click', hideResetModal);
+  document.getElementById('reset-backdrop').addEventListener('click', hideResetModal);
+  document.getElementById('btn-cancel-reset').addEventListener('click', hideResetModal);
+  document.getElementById('btn-confirm-reset').addEventListener('click', () => {
+    if (pendingResetPlanId) {
+      const idToReset = pendingResetPlanId;
+      hideResetModal();
+      resetPlanById(idToReset);
+    }
   });
 
   document.getElementById('btn-archive-plan').addEventListener('click', () => {
@@ -1013,6 +1138,7 @@ async function init() {
     const allDone = currentPlan.prerequisites.every((p) => p.completed);
     for (const pr of currentPlan.prerequisites) {
       pr.completed = !allDone;
+      setAllSubItemsCompleted(pr, !allDone);
     }
     recalculatePlanClient(currentPlan);
     renderCurrentPlan();

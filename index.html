@@ -96,6 +96,9 @@
             <button id="btn-complete-plan" class="small-action-btn" title="Mark entire list completed or incomplete">
               ✓ Complete List
             </button>
+            <button id="btn-reset-plan" class="small-action-btn" title="Reset entire list and move to Active">
+              ↺ Reset List
+            </button>
             <button id="btn-archive-plan" class="small-action-btn" title="Archive or unarchive this list">
               Archive
             </button>
@@ -168,6 +171,26 @@
             <button id="btn-modal-archive" class="primary-btn">Archive List</button>
             <button id="btn-modal-delete" class="small-action-btn danger-btn">Delete List</button>
             <button id="btn-modal-keep" class="secondary-btn">Leave It Open</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Reset Plan Confirmation Modal -->
+    <div id="reset-modal" class="modal hidden" role="dialog" aria-modal="true">
+      <div class="modal-backdrop" id="reset-backdrop"></div>
+      <div class="modal-card">
+        <div class="modal-header">
+          <h3>↺ Reset Entire List?</h3>
+          <button id="btn-close-reset" class="icon-btn">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="modal-desc" id="reset-modal-desc">
+            Reset all prerequisites, steps, subtasks, and owned item counts?
+          </p>
+          <div class="modal-actions-row">
+            <button id="btn-confirm-reset" class="primary-btn">Reset List</button>
+            <button id="btn-cancel-reset" class="secondary-btn">Cancel</button>
           </div>
         </div>
       </div>
